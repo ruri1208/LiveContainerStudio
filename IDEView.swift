@@ -104,6 +104,7 @@ public struct IDEView: View {
     @State private var exportError: String?
     @State private var showingNewProjectSheet = false
     @State private var showingSDKToolchainSheet = false
+    @State private var showingIDEDataManagementSheet = false
     @State private var newProjectName = ""
     
     @State private var projectToRename: IDEProject?
@@ -132,6 +133,9 @@ public struct IDEView: View {
                 }
                 .fullScreenCover(isPresented: $showingSDKToolchainSheet) {
                     SDKToolchainImportView(core: core)
+                }
+                .fullScreenCover(isPresented: $showingIDEDataManagementSheet) {
+                    IDEWorkspaceDataManagerView()
                 }
                 .fullScreenCover(item: $exportedArchive) { item in
                     ProjectExportShareSheet(url: item.url)
@@ -291,6 +295,14 @@ public struct IDEView: View {
     
     @ToolbarContentBuilder
     private var rootToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarLeading){
+            Button{
+                showingIDEDataManagementSheet = true
+            } label: {
+                Image(systemName: "arrow.up.arrow.down.square" )
+                    .font(.system(size:17))
+            }
+        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             Button {
                 showingSDKToolchainSheet = true

@@ -24,7 +24,7 @@ struct SettingsView: View {
     @State private var showStorageBrowser = false
     @State private var showKeychainBrowser = false
     @State private var showCertificateManagement = false
-    
+    @State private var showDataManagement = false
     @State private var cleanupResult: CacheCleanupResult?
     
     private let accentColor = Color.accentColor
@@ -35,6 +35,7 @@ struct SettingsView: View {
                 
                 certificateManagementSection
                 storageBrowserSection
+                dataManagementSection
                 keychainBrowserSection
                 guestUserDefaultsSection
                 storageMaintenanceSection
@@ -65,7 +66,9 @@ struct SettingsView: View {
         .fullScreenCover(isPresented: $showCertificateManagement) {
             CertificateManagementView()
         }
-        
+        .fullScreenCover(isPresented: $showDataManagement) {
+                DataManageView()
+        }
         // MARK: Cache Cleanup Confirmation
         
         .confirmationDialog(
@@ -184,7 +187,31 @@ struct SettingsView: View {
             }
         }
     }
+    // MARK: - Data Management
     
+    private var dataManagementSection: some View {
+        settingsSection(
+            "Data Management",
+            subtitle: "Back up and restore Guest Apps",
+            icon: "externaldrive.badge.timemachine"
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                
+                featureRow(
+                    icon: "arrow.up.arrow.down.square",
+                    title: "Guest App Backup & Restore",
+                    description: "Export or restore all Guest App files and sandbox data, preserving their original UUID directories."
+                )
+                
+                primaryButton(
+                    "Manage Data",
+                    icon: "externaldrive"
+                ) {
+                    showDataManagement = true
+                }
+            }
+        }
+    }
     // MARK: - Guest UserDefaults
     
     private var guestUserDefaultsSection: some View {

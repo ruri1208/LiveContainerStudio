@@ -736,19 +736,26 @@ private enum GuestBundleEnvironment {
     private static var swizzledDefaults = false
     private static var guestDefaultsIsolationEnabled = false
     
-    private static var guestUserDefaults: UserDefaults?
+    // Guest Preferences are stored directly inside the Guest sandbox.
+    private static var guestBundleIdentifier = ""
+    private static var guestPreferencesURL: URL?
+    private static var guestPreferences: [String: Any] = [:]
+    
     private static var hostReservedPrefixes: [String] = {
         if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
             return [bundleID.hasSuffix(".") ? bundleID : "\(bundleID)."]
         }
         return []
     }()
+    
     private static let preferencesQueue = DispatchQueue(
         label: {
-            let baseID = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
+            let baseID = Bundle.main.bundleIdentifier
+            ?? ProcessInfo.processInfo.processName
             return "\(baseID).guestPreferences"
         }()
     )
+    
     private static let hostReservedKeys: Set<String> = [
         "com.ruri.livecontainer.hostBundleIdentifier",
         "com.ruri.livecontainer.pendingGuestBundlePath",
@@ -756,39 +763,68 @@ private enum GuestBundleEnvironment {
         "com.ruri.livecontainer.pendingGuestDataPath",
         "com.ruri.livecontainer.pendingGuestTmpPath"
     ]
+    
+    // MARK: - Sandbox Paths
+    
     static func applyPaths(
         bundleURL: URL,
         dataPath: String?,
         tmpPath: String?
     ) throws {
+        
         let fm = FileManager.default
+        
         let resolvedDataURL: URL
+        
         if let dataPath, !dataPath.isEmpty {
-            resolvedDataURL = URL(fileURLWithPath: dataPath, isDirectory: true)
+            resolvedDataURL = URL(
+                fileURLWithPath: dataPath,
+                isDirectory: true
+            )
         } else {
-            resolvedDataURL = bundleURL.deletingLastPathComponent().appendingPathComponent("Data", isDirectory: true)
+            resolvedDataURL = bundleURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("Data", isDirectory: true)
         }
         
         let resolvedTmpURL: URL
+        
         if let tmpPath, !tmpPath.isEmpty {
-            resolvedTmpURL = URL(fileURLWithPath: tmpPath, isDirectory: true)
+            resolvedTmpURL = URL(
+                fileURLWithPath: tmpPath,
+                isDirectory: true
+            )
         } else {
-            resolvedTmpURL = resolvedDataURL.appendingPathComponent("tmp", isDirectory: true)
+            resolvedTmpURL = resolvedDataURL
+                .appendingPathComponent("tmp", isDirectory: true)
         }
         
-        let libraryURL = resolvedDataURL.appendingPathComponent("Library", isDirectory: true)
-        let documentsURL = resolvedDataURL.appendingPathComponent("Documents", isDirectory: true)
-        let dirs = [
+        let libraryURL = resolvedDataURL
+            .appendingPathComponent("Library", isDirectory: true)
+        
+        let documentsURL = resolvedDataURL
+            .appendingPathComponent("Documents", isDirectory: true)
+        
+        let directories = [
             resolvedDataURL,
             documentsURL,
             libraryURL,
             resolvedTmpURL,
-            libraryURL.appendingPathComponent("Caches", isDirectory: true),
-            libraryURL.appendingPathComponent("Preferences", isDirectory: true)
+            libraryURL.appendingPathComponent(
+                "Caches",
+                isDirectory: true
+            ),
+            libraryURL.appendingPathComponent(
+                "Preferences",
+                isDirectory: true
+            )
         ]
         
-        for dir in dirs {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        for directory in directories {
+            try fm.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
         }
         
         setenv("HOME", resolvedDataURL.path, 1)
@@ -796,86 +832,398 @@ private enum GuestBundleEnvironment {
         setenv("TMPDIR", resolvedTmpURL.path, 1)
     }
     
-    static func configureHostReservedPrefix(hostBundleIdentifier: String) {
-        let trimmed = hostBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    // MARK: - Host Reserved Keys
+    
+    static func configureHostReservedPrefix(
+        hostBundleIdentifier: String
+    ) {
+        
+        let trimmed = hostBundleIdentifier.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        
         preferencesQueue.sync {
+            
             guard !trimmed.isEmpty else {
                 hostReservedPrefixes = []
                 return
             }
-            let dynamicPrefix = trimmed.hasSuffix(".") ? trimmed : "\(trimmed)."
-            hostReservedPrefixes = [dynamicPrefix]
+            
+            let prefix = trimmed.hasSuffix(".")
+            ? trimmed
+            : "\(trimmed)."
+            
+            hostReservedPrefixes = [prefix]
         }
     }
+    
+    private static func isHostReservedKey(
+        _ key: String
+    ) -> Bool {
+        
+        if hostReservedKeys.contains(key) {
+            return true
+        }
+        
+        return hostReservedPrefixes.contains {
+            key.hasPrefix($0)
+        }
+    }
+    
+    // MARK: - Guest Preferences Storage
     
     static func configurePreferencesIsolation(
         dataPath: String?,
         bundleURL: URL,
         guestBundleIdentifier: String
     ) {
+        
         let resolvedDataURL: URL
+        
         if let dataPath, !dataPath.isEmpty {
-            resolvedDataURL = URL(fileURLWithPath: dataPath, isDirectory: true)
+            resolvedDataURL = URL(
+                fileURLWithPath: dataPath,
+                isDirectory: true
+            )
         } else {
-            resolvedDataURL = bundleURL.deletingLastPathComponent().appendingPathComponent("Data", isDirectory: true)
+            resolvedDataURL = bundleURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("Data", isDirectory: true)
         }
-        
-        let guestPreferencesDir = resolvedDataURL
-            .appendingPathComponent("Library", isDirectory: true)
-            .appendingPathComponent("Preferences", isDirectory: true)
-        
-        try? FileManager.default.createDirectory(
-            at: guestPreferencesDir,
-            withIntermediateDirectories: true
-        )
         
         let bundleID = guestBundleIdentifier.isEmpty
         ? (Bundle(url: bundleURL)?.bundleIdentifier ?? "")
         : guestBundleIdentifier
         
-        guard !bundleID.isEmpty,
-              let suiteDefaults = UserDefaults(suiteName: bundleID) else {
+        guard !bundleID.isEmpty else {
+            
             preferencesQueue.sync {
-                guestUserDefaults = nil
                 guestDefaultsIsolationEnabled = false
+                GuestBundleEnvironment.guestBundleIdentifier = ""
+                guestPreferencesURL = nil
+                guestPreferences = [:]
             }
+            
             return
         }
         
-        preferencesQueue.sync {
-            guestUserDefaults = suiteDefaults
-            guestDefaultsIsolationEnabled = true
+        let preferencesDirectory = resolvedDataURL
+            .appendingPathComponent("Library", isDirectory: true)
+            .appendingPathComponent("Preferences", isDirectory: true)
+        
+        let preferencesURL = preferencesDirectory
+            .appendingPathComponent("\(bundleID).plist")
+        
+        do {
+            
+            try FileManager.default.createDirectory(
+                at: preferencesDirectory,
+                withIntermediateDirectories: true
+            )
+            
+            preferencesQueue.sync {
+                
+                GuestBundleEnvironment.guestBundleIdentifier = bundleID
+                guestPreferencesURL = preferencesURL
+                
+                var loadedPreferences: [String: Any] = [:]
+                
+                // First priority: read the actual Guest sandbox plist.
+                if let data = try? Data(contentsOf: preferencesURL),
+                   let object = try? PropertyListSerialization.propertyList(
+                    from: data,
+                    options: [],
+                    format: nil
+                   ),
+                   let dictionary = object as? [String: Any] {
+                    
+                    loadedPreferences = dictionary
+                    
+                } else {
+                    
+                    // Migration:
+                    // Previous implementation stored Guest suite data
+                    // inside the Host container's Preferences directory.
+                    //
+                    // Import that domain only when the Guest plist
+                    // does not already exist.
+                    
+                    let legacyDefaults = UserDefaults(
+                        suiteName: bundleID
+                    )
+                    
+                    if let legacyDomain = legacyDefaults?
+                        .persistentDomain(forName: bundleID),
+                       !legacyDomain.isEmpty {
+                        
+                        let validDomain = legacyDomain.filter {
+                            PropertyListSerialization.propertyList(
+                                $0.value,
+                                isValidFor: .binary
+                            )
+                        }
+                        
+                        loadedPreferences = validDomain
+                        
+                        NSLog(
+                            "[GuestDefaults] Migrating legacy domain for %@",
+                            bundleID
+                        )
+                    }
+                }
+                
+                guestPreferences = loadedPreferences
+                
+                // Immediately persist migrated data into Guest sandbox.
+                if !FileManager.default.fileExists(
+                    atPath: preferencesURL.path
+                ) {
+                    _ = writeGuestPreferencesLocked()
+                }
+                
+                guestDefaultsIsolationEnabled = true
+            }
+            
+            installUserDefaultsSwizzleIfNeeded()
+            
+            NSLog(
+                "[GuestDefaults] Guest Preferences initialized: %@",
+                preferencesURL.path
+            )
+            
+        } catch {
+            
+            NSLog(
+                "[GuestDefaults] Failed to initialize Guest Preferences: %@",
+                error.localizedDescription
+            )
+            
+            preferencesQueue.sync {
+                guestDefaultsIsolationEnabled = false
+                GuestBundleEnvironment.guestBundleIdentifier = ""
+                guestPreferencesURL = nil
+                guestPreferences = [:]
+            }
+        }
+    }
+    
+    // Must only be called while preferencesQueue is locked.
+    private static func writeGuestPreferencesLocked() -> Bool {
+        
+        guard let url = guestPreferencesURL else {
+            return false
         }
         
-        installUserDefaultsSwizzleIfNeeded()
-    }
-    
-    static func setGuestDefaultsIsolationEnabled(_ enabled: Bool) {
-        preferencesQueue.sync {
-            guestDefaultsIsolationEnabled = enabled && (guestUserDefaults != nil)
-        }
-    }
-    
-    private static func isHostReservedKey(_ key: String) -> Bool {
-        if hostReservedKeys.contains(key) {
+        do {
+            
+            let directory = url.deletingLastPathComponent()
+            
+            try FileManager.default.createDirectory(
+                at: directory,
+                withIntermediateDirectories: true
+            )
+            
+            guard PropertyListSerialization.propertyList(
+                guestPreferences,
+                isValidFor: .binary
+            ) else {
+                
+                NSLog(
+                    "[GuestDefaults] Invalid property list data."
+                )
+                
+                return false
+            }
+            
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: guestPreferences,
+                format: .binary,
+                options: 0
+            )
+            
+            try data.write(
+                to: url,
+                options: .atomic
+            )
+            
             return true
-        }
-        
-        return hostReservedPrefixes.contains { prefix in
-            key.hasPrefix(prefix)
+            
+        } catch {
+            
+            NSLog(
+                "[GuestDefaults] Failed writing Guest plist: %@",
+                error.localizedDescription
+            )
+            
+            return false
         }
     }
+    
+    // MARK: - Guest Defaults Routing
+    
+    fileprivate static func shouldRouteGuestDefaults(
+        forKey key: String
+    ) -> Bool {
+        
+        preferencesQueue.sync {
+            
+            guard guestDefaultsIsolationEnabled else {
+                return false
+            }
+            
+            return !isHostReservedKey(key)
+        }
+    }
+    
+    fileprivate static func guestObject(
+        forKey key: String
+    ) -> Any? {
+        
+        preferencesQueue.sync {
+            
+            guard guestDefaultsIsolationEnabled,
+                  !isHostReservedKey(key) else {
+                return nil
+            }
+            
+            return guestPreferences[key]
+        }
+    }
+    
+    fileprivate static func setGuestObject(
+        _ value: Any?,
+        forKey key: String
+    ) {
+        
+        preferencesQueue.sync {
+            
+            guard guestDefaultsIsolationEnabled,
+                  !isHostReservedKey(key) else {
+                return
+            }
+            
+            let previousValue = guestPreferences[key]
+            
+            if let value {
+                
+                guard PropertyListSerialization.propertyList(
+                    value,
+                    isValidFor: .binary
+                ) else {
+                    
+                    NSLog(
+                        "[GuestDefaults] Unsupported value for key: %@",
+                        key
+                    )
+                    
+                    return
+                }
+                
+                guestPreferences[key] = value
+                
+            } else {
+                
+                guestPreferences.removeValue(forKey: key)
+            }
+            
+            if !writeGuestPreferencesLocked() {
+                
+                // Roll back in-memory state if disk persistence fails.
+                if let previousValue {
+                    guestPreferences[key] = previousValue
+                } else {
+                    guestPreferences.removeValue(forKey: key)
+                }
+            }
+        }
+    }
+    
+    fileprivate static func removeGuestObject(
+        forKey key: String
+    ) {
+        
+        preferencesQueue.sync {
+            
+            guard guestDefaultsIsolationEnabled,
+                  !isHostReservedKey(key) else {
+                return
+            }
+            
+            let previousValue = guestPreferences.removeValue(
+                forKey: key
+            )
+            
+            guard previousValue != nil else {
+                return
+            }
+            
+            if !writeGuestPreferencesLocked() {
+                guestPreferences[key] = previousValue
+            }
+        }
+    }
+    
+    fileprivate static func isGuestDefaultsIsolationActive() -> Bool {
+        
+        preferencesQueue.sync {
+            guestDefaultsIsolationEnabled
+        }
+    }
+    
+    fileprivate static func syncGuestPreferences() -> Bool {
+        
+        preferencesQueue.sync {
+            
+            guard guestDefaultsIsolationEnabled else {
+                return false
+            }
+            
+            return writeGuestPreferencesLocked()
+        }
+    }
+    
+    // MARK: - Isolation State
+    
+    static func setGuestDefaultsIsolationEnabled(
+        _ enabled: Bool
+    ) {
+        
+        preferencesQueue.sync {
+            
+            guestDefaultsIsolationEnabled =
+            enabled && guestPreferencesURL != nil
+        }
+    }
+    
+    // MARK: - Bundle Swizzling
     
     static func switchMainBundle(to bundleURL: URL) {
-        guard let bundle = Bundle(url: bundleURL) else { return }
+        
+        guard let bundle = Bundle(url: bundleURL) else {
+            return
+        }
+        
         activeGuestBundle = bundle
         
-        guard !swizzledMain else { return }
+        guard !swizzledMain else {
+            return
+        }
+        
         swizzledMain = true
         
-        if let orig = class_getClassMethod(Bundle.self, #selector(getter: Bundle.main)),
-           let swiz = class_getClassMethod(Bundle.self, #selector(Bundle.lc_guestMainBundle)) {
-            method_exchangeImplementations(orig, swiz)
+        if let original = class_getClassMethod(
+            Bundle.self,
+            #selector(getter: Bundle.main)
+        ),
+           let swizzled = class_getClassMethod(
+            Bundle.self,
+            #selector(Bundle.lc_guestMainBundle)
+           ) {
+            
+            method_exchangeImplementations(
+                original,
+                swizzled
+            )
         }
     }
     
@@ -883,93 +1231,177 @@ private enum GuestBundleEnvironment {
         activeGuestBundle
     }
     
+    // MARK: - UserDefaults Swizzling
+    
     private static func installUserDefaultsSwizzleIfNeeded() {
-        guard !swizzledDefaults else { return }
+        
+        guard !swizzledDefaults else {
+            return
+        }
+        
         swizzledDefaults = true
         
-        let origObjSel = #selector(UserDefaults.object(forKey:))
-        let swizObjSel = #selector(UserDefaults.lc_object(forKey:))
-        if let origObj = class_getInstanceMethod(UserDefaults.self, origObjSel),
-           let swizObj = class_getInstanceMethod(UserDefaults.self, swizObjSel) {
-            method_exchangeImplementations(origObj, swizObj)
+        let originalObjectSelector =
+        #selector(UserDefaults.object(forKey:))
+        
+        let swizzledObjectSelector =
+        #selector(UserDefaults.lc_object(forKey:))
+        
+        if let original = class_getInstanceMethod(
+            UserDefaults.self,
+            originalObjectSelector
+        ),
+           let swizzled = class_getInstanceMethod(
+            UserDefaults.self,
+            swizzledObjectSelector
+           ) {
+            
+            method_exchangeImplementations(
+                original,
+                swizzled
+            )
         }
         
-        let origSetSel = #selector(UserDefaults.set(_:forKey:) as (UserDefaults) -> (Any?, String) -> Void)
-        let swizSetSel = #selector(UserDefaults.lc_set(_:forKey:))
-        if let origSet = class_getInstanceMethod(UserDefaults.self, origSetSel),
-           let swizSet = class_getInstanceMethod(UserDefaults.self, swizSetSel) {
-            method_exchangeImplementations(origSet, swizSet)
+        let originalSetSelector = #selector(
+            UserDefaults.set(_:forKey:) as
+            (UserDefaults) -> (Any?, String) -> Void
+        )
+        
+        let swizzledSetSelector =
+        #selector(UserDefaults.lc_set(_:forKey:))
+        
+        if let original = class_getInstanceMethod(
+            UserDefaults.self,
+            originalSetSelector
+        ),
+           let swizzled = class_getInstanceMethod(
+            UserDefaults.self,
+            swizzledSetSelector
+           ) {
+            
+            method_exchangeImplementations(
+                original,
+                swizzled
+            )
         }
         
-        let origRemSel = #selector(UserDefaults.removeObject(forKey:))
-        let swizRemSel = #selector(UserDefaults.lc_removeObject(forKey:))
-        if let origRem = class_getInstanceMethod(UserDefaults.self, origRemSel),
-           let swizRem = class_getInstanceMethod(UserDefaults.self, swizRemSel) {
-            method_exchangeImplementations(origRem, swizRem)
+        let originalRemoveSelector =
+        #selector(UserDefaults.removeObject(forKey:))
+        
+        let swizzledRemoveSelector =
+        #selector(UserDefaults.lc_removeObject(forKey:))
+        
+        if let original = class_getInstanceMethod(
+            UserDefaults.self,
+            originalRemoveSelector
+        ),
+           let swizzled = class_getInstanceMethod(
+            UserDefaults.self,
+            swizzledRemoveSelector
+           ) {
+            
+            method_exchangeImplementations(
+                original,
+                swizzled
+            )
         }
         
-        let origSyncSel = #selector(UserDefaults.synchronize)
-        let swizSyncSel = #selector(UserDefaults.lc_synchronize)
-        if let origSync = class_getInstanceMethod(UserDefaults.self, origSyncSel),
-           let swizSync = class_getInstanceMethod(UserDefaults.self, swizSyncSel) {
-            method_exchangeImplementations(origSync, swizSync)
+        let originalSyncSelector =
+        #selector(UserDefaults.synchronize)
+        
+        let swizzledSyncSelector =
+        #selector(UserDefaults.lc_synchronize)
+        
+        if let original = class_getInstanceMethod(
+            UserDefaults.self,
+            originalSyncSelector
+        ),
+           let swizzled = class_getInstanceMethod(
+            UserDefaults.self,
+            swizzledSyncSelector
+           ) {
+            
+            method_exchangeImplementations(
+                original,
+                swizzled
+            )
         }
-    }
-    
-    fileprivate static func targetGuestDefaults(forKey key: String) -> UserDefaults? {
-        preferencesQueue.sync {
-            guard guestDefaultsIsolationEnabled,
-                  !isHostReservedKey(key) else {
-                return nil
-            }
-            return guestUserDefaults
-        }
-    }
-    
-    fileprivate static func syncGuestPreferences() -> Bool {
-        let target: UserDefaults? = preferencesQueue.sync {
-            guard guestDefaultsIsolationEnabled else { return nil }
-            return guestUserDefaults
-        }
-        guard let target else { return false }
-        return target.lc_synchronize()
     }
 }
 
 private extension UserDefaults {
-    @objc func lc_object(forKey defaultName: String) -> Any? {
-        if let guestDefaults = GuestBundleEnvironment.targetGuestDefaults(forKey: defaultName),
-           self !== guestDefaults {
-            return guestDefaults.lc_object(forKey: defaultName)
+    
+    // MARK: - Read
+    
+    @objc func lc_object(
+        forKey defaultName: String
+    ) -> Any? {
+        
+        if GuestBundleEnvironment.shouldRouteGuestDefaults(
+            forKey: defaultName
+        ) {
+            return GuestBundleEnvironment.guestObject(
+                forKey: defaultName
+            )
         }
+        
         return lc_object(forKey: defaultName)
     }
     
-    @objc func lc_set(_ value: Any?, forKey defaultName: String) {
-        if let guestDefaults = GuestBundleEnvironment.targetGuestDefaults(forKey: defaultName),
-           self !== guestDefaults {
-            guestDefaults.lc_set(value, forKey: defaultName)
+    // MARK: - Write
+    
+    @objc func lc_set(
+        _ value: Any?,
+        forKey defaultName: String
+    ) {
+        
+        if GuestBundleEnvironment.shouldRouteGuestDefaults(
+            forKey: defaultName
+        ) {
+            
+            GuestBundleEnvironment.setGuestObject(
+                value,
+                forKey: defaultName
+            )
+            
             return
         }
+        
         lc_set(value, forKey: defaultName)
     }
     
-    @objc func lc_removeObject(forKey defaultName: String) {
-        if let guestDefaults = GuestBundleEnvironment.targetGuestDefaults(forKey: defaultName),
-           self !== guestDefaults {
-            guestDefaults.lc_removeObject(forKey: defaultName)
+    // MARK: - Remove
+    
+    @objc func lc_removeObject(
+        forKey defaultName: String
+    ) {
+        
+        if GuestBundleEnvironment.shouldRouteGuestDefaults(
+            forKey: defaultName
+        ) {
+            
+            GuestBundleEnvironment.removeGuestObject(
+                forKey: defaultName
+            )
+            
             return
         }
+        
         lc_removeObject(forKey: defaultName)
     }
     
+    // MARK: - Synchronize
+    
     @objc func lc_synchronize() -> Bool {
-        if GuestBundleEnvironment.syncGuestPreferences() {
-            return true
+        
+        if GuestBundleEnvironment.isGuestDefaultsIsolationActive() {
+            return GuestBundleEnvironment.syncGuestPreferences()
         }
+        
         return lc_synchronize()
     }
 }
+
 
 private extension Bundle {
     @objc class func lc_guestMainBundle() -> Bundle {

@@ -42,7 +42,7 @@ final class ContainerStore: ObservableObject {
         paths.temporaryURL
     }
     
-    private var metadataURL: URL {
+    var metadataURL: URL {
         paths.installedAppsMetadataURL
     }
     
@@ -1013,7 +1013,7 @@ private func saveInstalledApps() {
     }
 }
 
-private func loadInstalledApps() {
+ func loadInstalledApps() {
     
     guard fileManager.fileExists(
         atPath: metadataURL.path
