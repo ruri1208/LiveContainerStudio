@@ -1037,18 +1037,47 @@ private struct FileEditorView: View {
 
 // MARK: - Info.plist Editor
 
-private struct InfoPlistEditorView: View {
+struct InfoPlistEditorView: View {
     
-    let projectID: UUID
+    // MARK: - Editing Source
     
-    @ObservedObject var core: IDECore
+    private let projectID: UUID?
+    private let core: IDECore?
+    private let targetContent: Binding<String>?
+    
+    // MARK: - State
     
     @State private var plistText = ""
     @State private var initialized = false
     @State private var isEditorFocused = false
+    
+    // MARK: - Main App Initializer
+    
+    init(
+        projectID: UUID,
+        core: IDECore
+    ) {
+        self.projectID = projectID
+        self.core = core
+        self.targetContent = nil
+    }
+    
+    // MARK: - Independent Target Initializer
+    
+    init(
+        content: Binding<String>
+    ) {
+        self.projectID = nil
+        self.core = nil
+        self.targetContent = content
+    }
+    
+    // MARK: - Body
+    
     var body: some View {
         CodeEditorView(
-            text: $plistText, isFocused: $isEditorFocused
+            text: $plistText,
+            isFocused: $isEditorFocused
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrollDismissesKeyboard(.interactively)
@@ -1079,31 +1108,54 @@ private struct InfoPlistEditorView: View {
         }
     }
     
+    // MARK: - Load
+    
     private func loadPlistIfNeeded() {
         guard !initialized else {
             return
         }
         
-        if let project = core.projects.first(
+        // Independent Target Info.plist
+        if let targetContent {
+            plistText = targetContent.wrappedValue
+            initialized = true
+            return
+        }
+        
+        // Main App Info.plist
+        if let projectID,
+           let project = core?.projects.first(
             where: { $0.id == projectID }
-        ) {
+           ) {
             plistText = project.infoPlistContent
         }
         
         initialized = true
     }
     
+    // MARK: - Save
+    
     private func savePlist() {
         guard initialized else {
             return
         }
         
-        core.updateInfoPlist(
-            for: projectID,
-            content: plistText
-        )
+        // Save to the independent Target.
+        if let targetContent {
+            targetContent.wrappedValue = plistText
+            return
+        }
+        
+        // Save to the Main App project.
+        if let projectID, let core {
+            core.updateInfoPlist(
+                for: projectID,
+                content: plistText
+            )
+        }
     }
 }
+
 
 // MARK: - Build Console
 

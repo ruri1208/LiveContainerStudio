@@ -161,7 +161,7 @@ struct TargetEditorView: View {
     private var infoPlistSection: some View {
         Section {
             NavigationLink {
-                TargetInfoPlistEditorView(
+                InfoPlistEditorView(
                     content: $target.infoPlistContent
                 )
             } label: {
@@ -174,41 +174,6 @@ struct TargetEditorView: View {
             Text("Configuration")
         } footer: {
             Text("Configure the target's Info.plist, including extension point identifiers and extension-specific keys.")
-        }
-    }
-}
-
-struct TargetInfoPlistEditorView: View {
-    
-    @Binding var content: String
-    
-    @FocusState private var isEditorFocused: Bool
-    
-    var body: some View {
-        Form {
-            Section {
-                TextEditor(text: $content)
-                    .font(.system(.footnote, design: .monospaced))
-                    .focused($isEditorFocused)
-                    .frame(minHeight: 420)
-                    .scrollContentBackground(.hidden)
-            } header: {
-                Text("Info.plist")
-            } footer: {
-                Text("Edit the XML property list configuration for this target.")
-            }
-        }
-        .navigationTitle("Info.plist")
-        .navigationBarTitleDisplayMode(.inline)
-        .scrollDismissesKeyboard(.interactively)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                
-                Button("Done") {
-                    isEditorFocused = false
-                }
-            }
         }
     }
 }

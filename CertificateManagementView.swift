@@ -74,7 +74,7 @@ struct CertificateManagementView: View {
                         errorSection(errorMessage)
                     }
                 }
-                .frame(maxWidth: 600)
+                
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 18)
                 .padding(.top, 18)

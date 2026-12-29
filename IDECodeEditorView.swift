@@ -2,7 +2,10 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Code Editor View
+
 struct CodeEditorView: View {
+    
     @Binding var text: String
     @Binding var isFocused: Bool
     
@@ -35,13 +38,18 @@ private struct IDETextView: UIViewRepresentable {
     
     // MARK: Create View
     
-    func makeUIView(context: Context) -> IDEEditorContainerView {
+    func makeUIView(
+        context: Context
+    ) -> IDEEditorContainerView {
         
         let container = IDEEditorContainerView()
         
         let textView = container.textView
         
         textView.delegate = context.coordinator
+        
+        // MARK: Keyboard Toolbar
+        
         let accessory = UIToolbar()
         accessory.sizeToFit()
         
@@ -55,16 +63,26 @@ private struct IDETextView: UIViewRepresentable {
             title: "Done",
             style: .done,
             target: context.coordinator,
-            action: #selector(Coordinator.dismissKeyboard)
+            action: #selector(
+                Coordinator.dismissKeyboard
+            )
         )
         
-        accessory.items = [flexSpace, doneButton]
+        accessory.items = [
+            flexSpace,
+            doneButton
+        ]
+        
         textView.inputAccessoryView = accessory
+        
+        // MARK: Appearance
+        
         textView.font = font
         textView.textColor = .label
         textView.tintColor = .label
-        
         textView.backgroundColor = .clear
+        
+        // MARK: Editing
         
         textView.isEditable = true
         textView.isSelectable = true
@@ -77,7 +95,10 @@ private struct IDETextView: UIViewRepresentable {
         
         textView.textContainer.lineFragmentPadding = 0
         textView.textContainer.maximumNumberOfLines = 0
-        textView.textContainer.lineBreakMode = .byWordWrapping
+        
+        // Long source lines wrap visually.
+        // Line numbers still count actual newline characters.
+        textView.textContainer.lineBreakMode = .byCharWrapping
         
         textView.textContainerInset = UIEdgeInsets(
             top: 8,
@@ -86,7 +107,7 @@ private struct IDETextView: UIViewRepresentable {
             right: 8
         )
         
-        // MARK: Scrolling
+        // MARK: Vertical Scrolling
         
         textView.alwaysBounceVertical = true
         textView.alwaysBounceHorizontal = false
@@ -94,17 +115,22 @@ private struct IDETextView: UIViewRepresentable {
         textView.showsVerticalScrollIndicator = true
         textView.showsHorizontalScrollIndicator = false
         
-        textView.isDirectionalLockEnabled = false
+        textView.isDirectionalLockEnabled = true
         
+        textView.contentInset = .zero
         textView.contentInsetAdjustmentBehavior = .never
+        
         textView.keyboardDismissMode = .none
         
-        // MARK: Keyboard
+        // MARK: Disable Automatic Text Changes
         
         textView.autocorrectionType = .no
+        textView.spellCheckingType = .no
         textView.smartQuotesType = .no
         textView.smartDashesType = .no
         textView.smartInsertDeleteType = .no
+        
+        // MARK: Initial Text
         
         textView.text = text
         
@@ -136,6 +162,7 @@ private struct IDETextView: UIViewRepresentable {
         
         let textView = container.textView
         
+        // Update text only when necessary.
         if textView.text != text {
             
             let selectedRange = textView.selectedRange
@@ -157,6 +184,10 @@ private struct IDETextView: UIViewRepresentable {
             textView.selectedRange = NSRange(
                 location: location,
                 length: length
+            )
+            
+            textView.layoutManager.ensureLayout(
+                for: textView.textContainer
             )
         }
         
@@ -185,13 +216,21 @@ private struct IDETextView: UIViewRepresentable {
         init(_ parent: IDETextView) {
             self.parent = parent
         }
+        
+        // MARK: Dismiss Keyboard
+        
         @objc func dismissKeyboard() {
+            
             container?.textView.resignFirstResponder()
+            
             parent.isFocused = false
         }
+        
         // MARK: Text Changed
         
-        func textViewDidChange(_ textView: UITextView) {
+        func textViewDidChange(
+            _ textView: UITextView
+        ) {
             
             if parent.text != textView.text {
                 parent.text = textView.text
@@ -202,26 +241,36 @@ private struct IDETextView: UIViewRepresentable {
         
         // MARK: Scroll Changed
         
-        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        func scrollViewDidScroll(
+            _ scrollView: UIScrollView
+        ) {
+            
             container?.refreshLineNumbers()
         }
         
-        // MARK: Layout Changed
+        // MARK: Selection Changed
         
-        func textViewDidChangeSelection(_ textView: UITextView) {
+        func textViewDidChangeSelection(
+            _ textView: UITextView
+        ) {
+            
             container?.refreshLineNumbers()
         }
         
         // MARK: Focus
         
-        func textViewDidBeginEditing(_ textView: UITextView) {
+        func textViewDidBeginEditing(
+            _ textView: UITextView
+        ) {
             
             if !parent.isFocused {
                 parent.isFocused = true
             }
         }
         
-        func textViewDidEndEditing(_ textView: UITextView) {
+        func textViewDidEndEditing(
+            _ textView: UITextView
+        ) {
             
             if parent.isFocused {
                 parent.isFocused = false
@@ -238,7 +287,12 @@ private final class IDEEditorContainerView: UIView {
     
     private let lineNumberView = IDELineNumberView()
     
-    private var gutterWidth: CGFloat = 36
+    private var gutterWidth: CGFloat = 38
+    
+    private var currentFont = UIFont.monospacedSystemFont(
+        ofSize: 17,
+        weight: .regular
+    )
     
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -252,8 +306,10 @@ private final class IDEEditorContainerView: UIView {
         addSubview(lineNumberView)
         
         lineNumberView.isUserInteractionEnabled = false
-        
         lineNumberView.backgroundColor = .clear
+        
+        // Keep the line number gutter above the editor.
+        bringSubviewToFront(lineNumberView)
     }
     
     required init?(coder: NSCoder) {
@@ -267,29 +323,53 @@ private final class IDEEditorContainerView: UIView {
         text: String
     ) {
         
-        let lineCount = max(
-            text.components(separatedBy: "\n").count,
-            1
-        )
-        
-        let digitCount = String(lineCount).count
-        
-        let newWidth = CGFloat(digitCount) * 10.5 + 20
-        
-        let widthChanged = abs(newWidth - gutterWidth) > 0.5
-        
-        gutterWidth = newWidth
+        currentFont = font
         
         lineNumberView.font = font
         lineNumberView.textColor = .secondaryLabel
         
         lineNumberView.text = text
+        lineNumberView.textView = textView
         
-        if widthChanged {
+        // Count actual source lines, not visual wrapped lines.
+        let lineCount = Self.actualLineCount(in: text)
+        
+        let digitCount = String(lineCount).count
+        
+        let newWidth = max(
+            38,
+            CGFloat(digitCount) * 10.5 + 18
+        )
+        
+        if abs(newWidth - gutterWidth) > 0.5 {
+            gutterWidth = newWidth
             setNeedsLayout()
         }
         
         refreshLineNumbers()
+    }
+    
+    // MARK: Actual Source Line Count
+    
+    private static func actualLineCount(
+        in text: String
+    ) -> Int {
+        
+        // Empty text still contains one editable line.
+        guard !text.isEmpty else {
+            return 1
+        }
+        
+        let newlineCount = text.utf16.reduce(into: 0) {
+            count, character in
+            
+            if character == 10 {
+                count += 1
+            }
+        }
+        
+        // A trailing newline creates an additional empty line.
+        return newlineCount + 1
     }
     
     // MARK: Layout
@@ -316,8 +396,12 @@ private final class IDEEditorContainerView: UIView {
             height: bounds.height
         )
         
+        // Keep the text container tracking the editor width.
         textView.textContainer.widthTracksTextView = true
-        textView.textContainer.heightTracksTextView = false
+        
+        textView.layoutManager.ensureLayout(
+            for: textView.textContainer
+        )
         
         refreshLineNumbers()
     }
@@ -327,7 +411,6 @@ private final class IDEEditorContainerView: UIView {
     func refreshLineNumbers() {
         
         lineNumberView.text = textView.text
-        
         lineNumberView.textView = textView
         
         lineNumberView.setNeedsDisplay()
@@ -340,7 +423,7 @@ private final class IDELineNumberView: UIView {
     
     weak var textView: UITextView?
     
-    var font: UIFont = UIFont.monospacedSystemFont(
+    var font = UIFont.monospacedSystemFont(
         ofSize: 17,
         weight: .regular
     )
@@ -349,7 +432,10 @@ private final class IDELineNumberView: UIView {
     
     var text: String = ""
     
+    // MARK: Draw
+    
     override func draw(_ rect: CGRect) {
+        super.draw(rect)
         
         guard let textView else {
             return
@@ -370,10 +456,10 @@ private final class IDELineNumberView: UIView {
             .foregroundColor: textColor
         ]
         
-        let contentOffset = textView.contentOffset.y
+        let contentOffsetY = textView.contentOffset.y
         let topInset = textView.textContainerInset.top
         
-        // Include blank lines and trailing newline.
+        // MARK: Find Actual Source Line Starts
         
         var lineStarts: [Int] = [0]
         
@@ -387,7 +473,11 @@ private final class IDELineNumberView: UIView {
             }
         }
         
+        // MARK: Draw Line Numbers
+        
         var previousLineBottom: CGFloat = 0
+        
+        let glyphCount = layoutManager.numberOfGlyphs
         
         for (index, lineStart) in lineStarts.enumerated() {
             
@@ -398,27 +488,26 @@ private final class IDELineNumberView: UIView {
             if lineStart < length {
                 
                 // Find the first visual fragment of this source line.
-                
                 let glyphIndex = layoutManager.glyphIndexForCharacter(
                     at: lineStart
                 )
                 
-                if glyphIndex < layoutManager.numberOfGlyphs {
+                if glyphIndex < glyphCount {
                     
-                    let lineRect = layoutManager.lineFragmentRect(
+                    let firstFragment = layoutManager.lineFragmentRect(
                         forGlyphAt: glyphIndex,
                         effectiveRange: nil
                     )
                     
-                    lineY = lineRect.minY
+                    lineY = firstFragment.minY
                     
                 } else {
                     
                     lineY = previousLineBottom
                 }
                 
-                // Find the final visual fragment of this source line.
-                
+                // Find the last visual fragment belonging to this
+                // source line, including its newline character.
                 let lineEnd: Int
                 
                 if index + 1 < lineStarts.count {
@@ -435,25 +524,27 @@ private final class IDELineNumberView: UIView {
                         at: lastCharacter
                     )
                     
-                    if lastGlyph < layoutManager.numberOfGlyphs {
+                    if lastGlyph < glyphCount {
                         
-                        let lastRect = layoutManager.lineFragmentRect(
+                        let lastFragment = layoutManager.lineFragmentRect(
                             forGlyphAt: lastGlyph,
                             effectiveRange: nil
                         )
                         
-                        previousLineBottom = lastRect.maxY
+                        previousLineBottom = lastFragment.maxY
                     }
                 }
                 
             } else {
                 
-                // Trailing empty line.
-                
+                // Final empty line after a trailing newline.
                 lineY = previousLineBottom
             }
             
-            let drawY = lineY + topInset - contentOffset
+            // Convert TextKit coordinates to visible gutter coordinates.
+            let drawY = lineY
+            + topInset
+            - contentOffsetY
             
             let numberString = "\(lineNumber)" as NSString
             
@@ -461,7 +552,9 @@ private final class IDELineNumberView: UIView {
                 withAttributes: attributes
             )
             
-            let drawX = bounds.width - 8 - numberSize.width
+            let drawX = bounds.width
+            - 8
+            - numberSize.width
             
             let drawRect = CGRect(
                 x: drawX,
@@ -470,6 +563,7 @@ private final class IDELineNumberView: UIView {
                 height: font.lineHeight
             )
             
+            // Draw only visible line numbers.
             if drawRect.intersects(bounds) {
                 
                 numberString.draw(

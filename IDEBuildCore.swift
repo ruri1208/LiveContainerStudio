@@ -857,7 +857,7 @@ public final class IDEBuild: ObservableObject {
             // These are filename-based candidates.
             // Actual plugin compatibility is verified separately.
             let macroPluginLibraryNames: [String] = [
-                "libApplntentsMacros.dylib",
+                "libAppIntentsMacros.dylib",
                 "libBaseBoardMacros.dylib",
                 "libFinanceMacros.dylib",
                 "libFoundationMacros.dylib",
@@ -875,7 +875,7 @@ public final class IDEBuild: ObservableObject {
             // Supporting libraries.
             // These are not loaded as Macro plugins here.
             let macroSupportLibraryNames: [String] = [
-                "libApplntentSchemas.dylib",
+                "libAppIntentSchemas.dylib",
                 "libMacroOSCompat.dylib",
                 "libSwiftBasicFormat.dylib",
                 "libSwiftCompilerPluginMessageHandling.dylib",

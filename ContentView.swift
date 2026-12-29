@@ -133,7 +133,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 26) {
                 installedAppsSection
             }
-            .frame(maxWidth: 600)
+            
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.top, 18)

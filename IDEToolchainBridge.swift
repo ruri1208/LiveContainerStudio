@@ -154,7 +154,7 @@ public final class ToolchainBridge {
         
         // Macro Plugins
         
-        "libApplntentsMacros.dylib",
+        "libAppIntentsMacros.dylib",
         "libBaseBoardMacros.dylib",
         "libFinanceMacros.dylib",
         "libFoundationMacros.dylib",
@@ -170,7 +170,7 @@ public final class ToolchainBridge {
         
         // Supporting Libraries
         
-        "libApplntentSchemas.dylib",
+        "libAppIntentSchemas.dylib",
         "libMacroOSCompat.dylib",
         "libSwiftBasicFormat.dylib",
         "libSwiftCompilerPluginMessageHandling.dylib",

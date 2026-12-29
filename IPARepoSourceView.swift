@@ -158,7 +158,7 @@ struct IPARepoSourceView: View {
             VStack(alignment: .leading, spacing: 26) {
                 subscribedSourcesSection
             }
-            .frame(maxWidth: 600)
+            
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.top, 18)
@@ -607,7 +607,7 @@ private struct IPARepoSourceAppsView: View {
                     }
                 }
             }
-            .frame(maxWidth: 600)
+            
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.top, 18)

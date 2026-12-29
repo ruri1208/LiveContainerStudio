@@ -48,7 +48,7 @@ struct StorageManageView: View {
                 tweakSummarySection
                 guestAppsListSection
             }
-            .frame(maxWidth: 600)
+            
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.top, 18)
@@ -320,7 +320,7 @@ private struct GuestSandboxDetailView: View {
                 appIdentitySection
                 directoriesBreakdownSection
             }
-            .frame(maxWidth: 600)
+            
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 18)
             .padding(.top, 18)
