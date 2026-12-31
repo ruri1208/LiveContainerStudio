@@ -1828,7 +1828,6 @@ public final class IDECore: ObservableObject {
         in projectID: UUID,
         fileID: UUID
     ) {
-        
         guard let projectIndex = projects.firstIndex(
             where: { $0.id == projectID }
         ),
@@ -1838,15 +1837,123 @@ public final class IDECore: ObservableObject {
             return
         }
         
-        let file = projects[projectIndex].files[fileIndex]
+        let project = projects[projectIndex]
+        let file = project.files[fileIndex]
         
-        try? fm.removeItem(
-            at: fileURL(for: projectID, file: file)
+        let projectURL = projectDirectory(for: projectID)
+        
+        let fileURL = fileURL(
+            for: projectID,
+            file: file
         )
         
-        projects[projectIndex].files.remove(at: fileIndex)
-        saveProjects()
+        let filesJSONURL = projectURL
+            .appendingPathComponent("Files.json")
+        
+        let targetsJSONURL = projectURL
+            .appendingPathComponent("Targets.json")
+        
+        do {
+            // MARK: - Prepare Updated Files
+            
+            var updatedFiles = project.files
+            updatedFiles.remove(at: fileIndex)
+            
+            // MARK: - Load Targets
+            
+            var targets: [IDEBuildTarget]
+            
+            if fm.fileExists(atPath: targetsJSONURL.path) {
+                
+                let targetsData = try Data(
+                    contentsOf: targetsJSONURL
+                )
+                
+                targets = try JSONDecoder().decode(
+                    [IDEBuildTarget].self,
+                    from: targetsData
+                )
+                
+            } else {
+                
+                // Create the default Main App Target
+                // when Targets.json does not exist.
+                
+                let swiftFileIDs = updatedFiles
+                    .filter {
+                        $0.relativePath
+                            .lowercased()
+                            .hasSuffix(".swift")
+                    }
+                    .map(\.id)
+                
+                targets = [
+                    IDEBuildTarget(
+                        name: "App",
+                        kind: .application,
+                        bundleIdentifier: project.bundleIdentifier,
+                        sourceFileIDs: swiftFileIDs,
+                        infoPlistContent: project.infoPlistContent,
+                        resources: [],
+                        entrySymbol: "_main"
+                    )
+                ]
+            }
+            
+            // MARK: - Remove Deleted File References
+            
+            for index in targets.indices {
+                
+                targets[index].sourceFileIDs.removeAll {
+                    $0 == fileID
+                }
+            }
+            
+            // MARK: - Encode Metadata
+            
+            let filesData = try JSONEncoder().encode(
+                updatedFiles
+            )
+            
+            let targetsData = try JSONEncoder().encode(
+                targets
+            )
+            
+            // MARK: - Delete Physical File
+            
+            if fm.fileExists(atPath: fileURL.path) {
+                try fm.removeItem(at: fileURL)
+            }
+            
+            // MARK: - Save Files.json
+            
+            try filesData.write(
+                to: filesJSONURL,
+                options: .atomic
+            )
+            
+            // MARK: - Save Targets.json
+            
+            try targetsData.write(
+                to: targetsJSONURL,
+                options: .atomic
+            )
+            
+            // MARK: - Update Project Metadata
+            
+            projects[projectIndex].files = updatedFiles
+            
+            saveProjects()
+            
+            lastError = nil
+            
+        } catch {
+            
+            lastError =
+            "Failed to delete file: \(error.localizedDescription)"
+        }
     }
+
     
     public func readFileContent(
         projectID: UUID,
