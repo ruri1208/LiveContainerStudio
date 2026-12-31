@@ -103,6 +103,7 @@ public final class IDECore: ObservableObject {
             let reservedNames: Set<String> = [
                 "AppIcon.png",
                 "Info.plist",
+                "entitlement.plist",
                 "Targets.json",
                 "Files.json"
             ]
@@ -672,6 +673,7 @@ public final class IDECore: ObservableObject {
         
         let reservedPaths: Set<String> = [
             "Info.plist",
+            "entitlement.plist",
             "AppIcon.png",
             "Targets.json",
             "Files.json"
@@ -688,6 +690,7 @@ public final class IDECore: ObservableObject {
             if path == "Targets.json"
                 || path == "Files.json"
                 || path == "Info.plist"
+                || path == "entitlement.plist"
                 || path == "AppIcon.png" {
                 continue
             }
@@ -1199,6 +1202,7 @@ public final class IDECore: ObservableObject {
             
             let reservedPaths: Set<String> = [
                 "Info.plist",
+                "entitlement.plist",
                 "AppIcon.png",
                 "Targets.json",
                 "Files.json"
@@ -1699,6 +1703,7 @@ public final class IDECore: ObservableObject {
             "Targets.json",
             "Files.json",
             "Info.plist",
+            "entitlement.plist",
             "AppIcon.png"
         ]
         
