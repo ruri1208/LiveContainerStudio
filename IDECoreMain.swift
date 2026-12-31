@@ -655,7 +655,25 @@ public final class IDECore: ObservableObject {
               ) else {
             throw importError("The project is missing a valid Info.plist.")
         }
+        // MARK: Read Entitlements.plist
         
+        guard let entitlementsData = importedDataByPath["Entitlements.plist"] else {
+            throw importError(
+                "The project is missing Entitlements.plist."
+            )
+        }
+        
+        if !entitlementsData.isEmpty {
+            guard let _ = try? PropertyListSerialization.propertyList(
+                from: entitlementsData,
+                options: [],
+                format: nil
+            ) as? [String: Any] else {
+                throw importError(
+                    "Entitlements.plist is invalid."
+                )
+            }
+        }
         // MARK: Read Project Bundle Identifier
         
         var importedBundleIdentifier: String?
@@ -907,6 +925,15 @@ public final class IDECore: ObservableObject {
                 options: .atomic
             )
             
+            // MARK: Restore Entitlements.plist
+            
+            try entitlementsData.write(
+                to: projectURL.appendingPathComponent(
+                    "Entitlements.plist"
+                ),
+                options: .atomic
+            )
+             
             // MARK: Restore App Icon
             
             if let iconData = importedDataByPath["AppIcon.png"] {
@@ -945,6 +972,10 @@ public final class IDECore: ObservableObject {
             
             updatedProject.files = restoredFiles
             updatedProject.infoPlistContent = infoPlist
+            updatedProject.entitlementsContent = String(
+                data: entitlementsData,
+                encoding: .utf8
+            ) ?? ""
             
             if let importedBundleIdentifier,
                isValidBundleIdentifier(importedBundleIdentifier) {
@@ -1290,7 +1321,38 @@ public final class IDECore: ObservableObject {
             path: "Info.plist",
             data: infoData
         )
+        // MARK: Entitlements.plist
         
+        let entitlementsURL = entitlementsPlistURL(
+            for: project.id
+        )
+        
+        guard fm.fileExists(atPath: entitlementsURL.path) else {
+            throw exportError("Entitlements.plist is missing.")
+        }
+        
+        let entitlementsData = try Data(
+            contentsOf: entitlementsURL
+        )
+        
+        // Empty content is allowed.
+        // Non-empty content must be a valid property list.
+        if !entitlementsData.isEmpty {
+            guard let _ = try? PropertyListSerialization.propertyList(
+                from: entitlementsData,
+                options: [],
+                format: nil
+            ) as? [String: Any] else {
+                throw exportError(
+                    "Entitlements.plist is invalid."
+                )
+            }
+        }
+        
+        try addEntry(
+            path: "Entitlements.plist",
+            data: entitlementsData
+        )
         // MARK: App Icon
         
         let iconURL = appIconURL(for: project.id)
