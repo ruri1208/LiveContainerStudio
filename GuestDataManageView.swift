@@ -78,7 +78,7 @@ struct DataManageView: View {
             isPresented: $showBackupExporter,
             document: exportDocument,
             contentType: .folder,
-            defaultFilename: "LiveContainerBackup"
+            defaultFilename: "LiveContainerAppsBackup"
         ) { result in
             handleBackupExport(result)
         }
@@ -508,7 +508,7 @@ private enum DataManageFileOperations {
         
         let backupURL = workDirectory
             .appendingPathComponent(
-                "LiveContainerBackup",
+                "LiveContainerAppsBackup",
                 isDirectory: true
             )
         

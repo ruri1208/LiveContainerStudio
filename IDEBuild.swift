@@ -24,6 +24,7 @@ public struct BuildOptions: Sendable {
     public var extraCompileFlags: [String]
     public var extraLinkFlags: [String]
     public var entrySymbol: String
+    public var enableAdhocSigning: Bool
     
     public init(
         sdkPath: String? = nil,
@@ -37,7 +38,8 @@ public struct BuildOptions: Sendable {
         librarySearchPaths: [String] = [],
         extraCompileFlags: [String] = [],
         extraLinkFlags: [String] = [],
-        entrySymbol: String = "_main"
+        entrySymbol: String = "_main",
+        enableAdhocSigning: Bool = false
     ) {
         self.sdkPath = sdkPath
         self.dylibPath = dylibPath
@@ -51,6 +53,7 @@ public struct BuildOptions: Sendable {
         self.extraCompileFlags = extraCompileFlags
         self.extraLinkFlags = extraLinkFlags
         self.entrySymbol = entrySymbol
+        self.enableAdhocSigning = enableAdhocSigning
     }
     
     public static func defaultDeploymentTarget() -> String {
@@ -80,6 +83,7 @@ struct BuildInput: Sendable {
     let projectName: String
     let bundleIdentifier: String
     let infoPlistContent: String
+    let entitlementsContent: String
     let files: [BuildFileInput]
     
     let outputDirectory: URL
@@ -600,72 +604,73 @@ struct ZIPArchiveWriter {
         }
     }
     
-    private func processLine(_ rawLine: String) {
-        let line = rawLine.trimmingCharacters(
+     private func processLine(_ rawLine: String) {
+         let line = rawLine.trimmingCharacters(
             in: .whitespacesAndNewlines
-        )
-        
-        guard !line.isEmpty else {
-            return
-        }
-        
-        if line.contains("error:") ||
-            line.contains("fatal error:") {
-            
-            flushCurrentError()
-            
-            insideError = true
-            currentError = line
-            return
-        }
-        
-        guard insideError else {
-            return
-        }
-        
-        if line.hasPrefix("note:") ||
-            line.hasPrefix("warning:") ||
-            line.hasPrefix("#include") ||
-            line.hasPrefix("In file included from") ||
-            line.contains("included from") {
-            return
-        }
-        
-        // Ignore source-code line-number excerpts.
-        if line.range(
+         )
+         
+         guard !line.isEmpty else {
+             return
+         }
+         
+         let lower = line.lowercased()
+         
+         let isDiagnostic =
+         lower.contains("warning:") ||
+         lower.contains("error:") ||
+         lower.contains("fatal error:")
+         
+         // Every new Warning or Error starts an independent diagnostic block.
+         if isDiagnostic {
+             flushCurrentError()
+             
+             insideError = true
+             currentError = line
+             return
+         }
+         
+         guard insideError else {
+             return
+         }
+         
+         // Ignore compiler source excerpts, but preserve diagnostic context.
+         if line.range(
             of: #"^\d+\s*\|"#,
             options: .regularExpression
-        ) != nil {
-            return
-        }
-        
-        currentError += "\n" + line
-        
-        // Avoid unlimited diagnostic blocks.
-        if currentError.count >= 12000 {
-            flushCurrentError()
-        }
-    }
+         ) != nil {
+             return
+         }
+         
+         currentError += "\n" + line
+         
+         // Avoid unlimited diagnostic blocks.
+         if currentError.count >= 12000 {
+             flushCurrentError()
+         }
+     }
     
-    private func flushCurrentError() {
-        defer {
-            currentError = ""
-            insideError = false
-        }
-        
-        guard !currentError.isEmpty else {
-            return
-        }
-        
-        let key = normalizeError(currentError)
-        
-        guard !key.isEmpty,
-              emittedErrors.insert(key).inserted else {
-            return
-        }
-        
-        continuation.yield(.log(currentError))
-    }
+     private func flushCurrentError() {
+         defer {
+             currentError = ""
+             insideError = false
+         }
+         
+         guard !currentError.isEmpty else {
+             return
+         }
+         
+         let diagnosticKey = currentError
+             .components(separatedBy: .newlines)
+             .first?
+             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+         
+         guard !diagnosticKey.isEmpty,
+               emittedErrors.insert(diagnosticKey).inserted else {
+             return
+         }
+         
+         continuation.yield(.log(currentError))
+     }
     
     private func normalizeError(_ message: String) -> String {
         message
@@ -987,3 +992,111 @@ enum SDKCompatibilityOverlay {
         completion = nil
     }
 }
+final class IDEDiagnosticDeduplicator {
+    
+    private struct DiagnosticKey: Hashable {
+        let targetID: String
+        let filePath: String
+        let line: String
+        let column: String
+        let severity: String
+        let message: String
+    }
+    
+    private let lock = NSLock()
+    private var emittedDiagnostics = Set<DiagnosticKey>()
+    
+    private let diagnosticRegex: NSRegularExpression = {
+        let pattern =
+        #"^(.+?):([0-9]+)(?::([0-9]+))?:\s*(warning|error|fatal error):\s*(.*)$"#
+        
+        return try! NSRegularExpression(pattern: pattern)
+    }()
+    
+    /// Returns true when the diagnostic should be displayed.
+    ///
+    /// Diagnostics without a recognizable source location are preserved.
+    func shouldEmit(
+        _ message: String,
+        targetID: String
+    ) -> Bool {
+        
+        let lines = message.components(separatedBy: .newlines)
+        
+        guard let diagnosticLine = lines.first(where: {
+            !$0.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            ).isEmpty
+        }) else {
+            return false
+        }
+        
+        let trimmedLine = diagnosticLine.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        
+        let range = NSRange(
+            trimmedLine.startIndex..<trimmedLine.endIndex,
+            in: trimmedLine
+        )
+        
+        guard let match = diagnosticRegex.firstMatch(
+            in: trimmedLine,
+            range: range
+        ), match.numberOfRanges == 6 else {
+            return true
+        }
+        
+        func capture(_ index: Int) -> String {
+            guard let range = Range(
+                match.range(at: index),
+                in: trimmedLine
+            ) else {
+                return ""
+            }
+            
+            return String(trimmedLine[range])
+        }
+        
+        let filePath = capture(1)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        let line = capture(2)
+        let column = capture(3)
+        let severity = capture(4).lowercased()
+        let diagnosticMessage = capture(5)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        guard !filePath.isEmpty,
+              !line.isEmpty,
+              !diagnosticMessage.isEmpty else {
+            return true
+        }
+        
+        let key = DiagnosticKey(
+            targetID: targetID,
+            filePath: filePath,
+            line: line,
+            column: column,
+            severity: severity,
+            message: diagnosticMessage
+        )
+        
+        lock.lock()
+        defer {
+            lock.unlock()
+        }
+        
+        return emittedDiagnostics.insert(key).inserted
+    }
+    
+    /// Clears the diagnostic history before a new build.
+    func reset() {
+        lock.lock()
+        defer {
+            lock.unlock()
+        }
+        
+        emittedDiagnostics.removeAll()
+    }
+} 

@@ -31,6 +31,7 @@ private struct ProjectExportShareSheet: UIViewControllerRepresentable {
 private enum ProjectRoute: Hashable {
     case file(UUID)
     case infoPlist
+    case entitlementsPlist
 }
 
 // MARK: - UIKit Photo Picker
@@ -602,6 +603,7 @@ private struct ProjectDetailView: View {
                 }
             }
             .buttonStyle(.plain)
+            
             appIconPickerRow(currentProject)
             
             if !isMultiTargetProject {
@@ -615,8 +617,18 @@ private struct ProjectDetailView: View {
                     }
                 }
                 .font(.system(size: 17))
+                
+                NavigationLink(value: ProjectRoute.entitlementsPlist) {
+                    HStack {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 17))
+                        
+                        Text("Entitlements.plist")
+                            .font(.system(size: 17))
+                    }
+                }
+                .font(.system(size: 17))
             }
-            
         }
     }
     
@@ -713,6 +725,12 @@ private struct ProjectDetailView: View {
             
         case .infoPlist:
             InfoPlistEditorView(
+                projectID: projectID,
+                core: core
+            )
+            
+        case .entitlementsPlist:
+            EntitlementPlistEditView(
                 projectID: projectID,
                 core: core
             )
@@ -1156,6 +1174,124 @@ struct InfoPlistEditorView: View {
     }
 }
 
+struct EntitlementPlistEditView: View {
+    
+    // MARK: - Editing Source
+    
+    private let projectID: UUID?
+    private let core: IDECore?
+    private let targetContent: Binding<String>?
+    
+    // MARK: - State
+    
+    @State private var entitlementText = ""
+    @State private var initialized = false
+    @State private var isEditorFocused = false
+    
+    // MARK: - Main App Initializer
+    
+    init(
+        projectID: UUID,
+        core: IDECore
+    ) {
+        self.projectID = projectID
+        self.core = core
+        self.targetContent = nil
+    }
+    
+    // MARK: - Independent Target Initializer
+    
+    init(
+        content: Binding<String>
+    ) {
+        self.projectID = nil
+        self.core = nil
+        self.targetContent = content
+    }
+    
+    // MARK: - Body
+    
+    var body: some View {
+        CodeEditorView(
+            text: $entitlementText,
+            isFocused: $isEditorFocused
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Entitlements.plist")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Save") {
+                    saveEntitlements()
+                }
+                .font(.system(size: 17))
+            }
+            
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                
+                Button("Done") {
+                    isEditorFocused = false
+                }
+                .font(.system(size: 17, weight: .semibold))
+            }
+        }
+        .onAppear {
+            loadEntitlementsIfNeeded()
+        }
+        .onDisappear {
+            saveEntitlements()
+        }
+    }
+    
+    // MARK: - Load
+    
+    private func loadEntitlementsIfNeeded() {
+        guard !initialized else {
+            return
+        }
+        
+        // Independent Target Entitlements
+        if let targetContent {
+            entitlementText = targetContent.wrappedValue
+            initialized = true
+            return
+        }
+        
+        // Main App Entitlements
+        if let projectID,
+           let project = core?.projects.first(
+            where: { $0.id == projectID }
+           ) {
+            entitlementText = project.entitlementsContent
+        }
+        
+        initialized = true
+    }
+    
+    // MARK: - Save
+    
+    private func saveEntitlements() {
+        guard initialized else {
+            return
+        }
+        
+        // Save to the independent Target.
+        if let targetContent {
+            targetContent.wrappedValue = entitlementText
+            return
+        }
+        
+        // Save to the Main App project.
+        if let projectID, let core {
+            core.updateEntitlements(
+                for: projectID,
+                content: entitlementText
+            )
+        }
+    }
+}
 
 // MARK: - Build Console
 
@@ -1262,14 +1398,30 @@ private struct BuildConsoleSheet: View {
     }
     
     private func logRow(_ line: String) -> some View {
-        Text(line)
+        let lower = line.lowercased()
+        
+        let isError =
+        lower.range(
+            of: #"\b(fatal error|error):"#,
+            options: .regularExpression
+        ) != nil ||
+        lower.contains("[multitarget] error:") ||
+        lower.contains("[error]")
+        
+        let isWarning =
+        lower.range(
+            of: #"\bwarning:"#,
+            options: .regularExpression
+        ) != nil ||
+        lower.contains("[multitarget] warning:") ||
+        lower.contains("[warning]")
+        
+        return Text(line)
             .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(
-                line.contains("error:") ||
-                line.contains("fatal error:") ||
-                line.contains("[Error]")
-                ? .red
-                : .primary
+                isError ? Color.red :
+                    isWarning ? Color.yellow :
+                    Color.primary
             )
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

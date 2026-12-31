@@ -22,6 +22,7 @@ struct IDEBuildTargetResource: Codable, Sendable {
     }
 }
 
+
 struct IDEBuildTarget: Identifiable, Codable, Sendable {
     let id: UUID
     
@@ -31,7 +32,7 @@ struct IDEBuildTarget: Identifiable, Codable, Sendable {
     
     var sourceFileIDs: [UUID]
     var infoPlistContent: String
-    
+    var entitlementsContent: String?
     var resources: [IDEBuildTargetResource]
     
     var entrySymbol: String
@@ -43,6 +44,7 @@ struct IDEBuildTarget: Identifiable, Codable, Sendable {
         bundleIdentifier: String,
         sourceFileIDs: [UUID],
         infoPlistContent: String,
+        entitlementsContent: String? = nil,
         resources: [IDEBuildTargetResource] = [],
         entrySymbol: String = ""
     ) {
@@ -52,10 +54,94 @@ struct IDEBuildTarget: Identifiable, Codable, Sendable {
         self.bundleIdentifier = bundleIdentifier
         self.sourceFileIDs = sourceFileIDs
         self.infoPlistContent = infoPlistContent
+        self.entitlementsContent = entitlementsContent
         self.resources = resources
         self.entrySymbol = entrySymbol
     }
+    
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case kind
+        case bundleIdentifier
+        case sourceFileIDs
+        case infoPlistContent
+        case entitlementsContent
+        case resources
+        case entrySymbol
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(
+            keyedBy: CodingKeys.self
+        )
+        
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        kind = try container.decode(
+            IDEBuildTargetKind.self,
+            forKey: .kind
+        )
+        bundleIdentifier = try container.decode(
+            String.self,
+            forKey: .bundleIdentifier
+        )
+        
+        sourceFileIDs = try container.decode(
+            [UUID].self,
+            forKey: .sourceFileIDs
+        )
+        
+        infoPlistContent = try container.decode(
+            String.self,
+            forKey: .infoPlistContent
+        )
+        
+        entitlementsContent = try container.decodeIfPresent(
+            String.self,
+            forKey: .entitlementsContent
+        )
+        
+        resources = try container.decodeIfPresent(
+            [IDEBuildTargetResource].self,
+            forKey: .resources
+        ) ?? []
+        
+        entrySymbol = try container.decodeIfPresent(
+            String.self,
+            forKey: .entrySymbol
+        ) ?? ""
+    }
+    
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(
+            keyedBy: CodingKeys.self
+        )
+        
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(
+            bundleIdentifier,
+            forKey: .bundleIdentifier
+        )
+        try container.encode(
+            sourceFileIDs,
+            forKey: .sourceFileIDs
+        )
+        try container.encode(
+            infoPlistContent,
+            forKey: .infoPlistContent
+        )
+        try container.encodeIfPresent(
+            entitlementsContent,
+            forKey: .entitlementsContent
+        )
+        try container.encode(resources, forKey: .resources)
+        try container.encode(entrySymbol, forKey: .entrySymbol)
+    }
 }
+
 
 // MARK: - Build Configuration
 
@@ -72,7 +158,7 @@ struct IDEMultiTargetBuildConfiguration: Sendable {
     
     let resourceDirectoryURL: URL
     let macroDirectoryURL: URL?
-    
+    let enableAdhocSigning: Bool
     let frameworkSearchPaths: [String]
     let librarySearchPaths: [String]
     
@@ -90,6 +176,7 @@ struct IDEMultiTargetBuildConfiguration: Sendable {
         swiftVersion: String? = nil,
         resourceDirectoryURL: URL,
         macroDirectoryURL: URL? = nil,
+        enableAdhocSigning: Bool = false,
         frameworkSearchPaths: [String] = [],
         librarySearchPaths: [String] = [],
         extraCompileFlags: [String] = [],
@@ -105,6 +192,7 @@ struct IDEMultiTargetBuildConfiguration: Sendable {
         self.swiftVersion = swiftVersion
         self.resourceDirectoryURL = resourceDirectoryURL
         self.macroDirectoryURL = macroDirectoryURL
+        self.enableAdhocSigning = enableAdhocSigning
         self.frameworkSearchPaths = frameworkSearchPaths
         self.librarySearchPaths = librarySearchPaths
         self.extraCompileFlags = extraCompileFlags
@@ -202,6 +290,8 @@ enum IDEMultiTargetBuildEngine {
     private static let fm = FileManager.default
     private static func forwardDiagnostic(
         _ message: String,
+        targetID: String,
+        deduplicator: IDEDiagnosticDeduplicator,
         onLog: (String) -> Void
     ) {
         let value = message.trimmingCharacters(
@@ -216,16 +306,23 @@ enum IDEMultiTargetBuildEngine {
         
         let isError =
         lower.contains("error:") ||
-        lower.contains("fatal error:") ||
         lower.contains("undefined symbol") ||
         lower.contains("symbol(s) not found") ||
         lower.contains("linker command failed") ||
-        lower.contains("failed")
+        lower.contains("ld: ")
         
-        let isWarning =
-        lower.contains("warning:")
+        let isWarning = lower.contains("warning:")
         
+        // Filter IDE system messages, not compiler diagnostics.
         guard isError || isWarning else {
+            return
+        }
+        
+        // Deduplicate only diagnostics with identifiable source locations.
+        guard deduplicator.shouldEmit(
+            value,
+            targetID: targetID
+        ) else {
             return
         }
         
@@ -365,7 +462,8 @@ enum IDEMultiTargetBuildEngine {
         )
         
         let allTargets = plan.targets
-        
+        let diagnosticDeduplicator =
+        IDEDiagnosticDeduplicator()
         let fileMap = Dictionary(
             uniqueKeysWithValues: plan.sourceFiles.map {
                 ($0.id, $0)
@@ -412,6 +510,8 @@ enum IDEMultiTargetBuildEngine {
             onLog: { message in
                 forwardDiagnostic(
                     message,
+                    targetID: "toolchain",
+                    deduplicator: diagnosticDeduplicator,
                     onLog: onLog
                 )
             }
@@ -432,6 +532,7 @@ enum IDEMultiTargetBuildEngine {
             plan: plan,
             configuration: configuration,
             session: session,
+            diagnosticDeduplicator: diagnosticDeduplicator,
             onLog: onLog,
             onStepCompleted: advanceProgress
         )
@@ -449,6 +550,7 @@ enum IDEMultiTargetBuildEngine {
                 plan: plan,
                 configuration: configuration,
                 session: session,
+                diagnosticDeduplicator: diagnosticDeduplicator,
                 onLog: onLog,
                 onStepCompleted: advanceProgress
             )
@@ -499,6 +601,128 @@ enum IDEMultiTargetBuildEngine {
             throw IDEMultiTargetBuildError.cancelled
         }
         
+        
+        
+        // MARK: Ad-hoc Code Signing
+        
+        if configuration.enableAdhocSigning {
+            
+            if Task.isCancelled {
+                throw IDEMultiTargetBuildError.cancelled
+            }
+            
+            onLog("[AdHocSigning] Preparing signing request.")
+            
+            // MARK: Resolve Embedded Extensions
+            
+            let embeddedExtensions = try fm.contentsOfDirectory(
+                at: plugInsURL,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ).filter {
+                $0.pathExtension.lowercased() == "appex"
+            }
+            
+            // MARK: Build Extension Signing Targets
+            
+            var signingExtensionTargets: [IDEAdhocSigningTarget] = []
+            
+            for target in plan.extensionTargets {
+                
+                if Task.isCancelled {
+                    throw IDEMultiTargetBuildError.cancelled
+                }
+                
+                guard let extensionURL = embeddedExtensions.first(where: { url in
+                    
+                    let infoURL = url.appendingPathComponent("Info.plist")
+                    
+                    guard let data = try? Data(contentsOf: infoURL),
+                          let info = try? PropertyListSerialization.propertyList(
+                            from: data,
+                            options: [],
+                            format: nil
+                          ) as? [String: Any] else {
+                        return false
+                    }
+                    
+                    return info["CFBundleIdentifier"] as? String
+                    == target.bundleIdentifier
+                }) else {
+                    throw IDEMultiTargetBuildError.invalidProduct(
+                        "Unable to locate Extension for signing: \(target.bundleIdentifier)"
+                    )
+                }
+                
+                signingExtensionTargets.append(
+                    IDEAdhocSigningTarget(
+                        bundleURL: extensionURL,
+                        kind: .extensionBundle,
+                        entitlementsContent: target.entitlementsContent ?? ""
+                    )
+                )
+            }
+            
+            // MARK: Build Main App Signing Target
+            
+            let signingApplicationTarget = IDEAdhocSigningTarget(
+                bundleURL: applicationURL,
+                kind: .application,
+                entitlementsContent: applicationTarget.entitlementsContent ?? ""
+            )
+            
+            // MARK: Create Signing Request
+            
+            let signingRequest = IDEAdhocSigningRequest(
+                application: signingApplicationTarget,
+                extensions: signingExtensionTargets
+            )
+            
+            // MARK: Sign All Targets
+            
+            if Task.isCancelled {
+                throw IDEMultiTargetBuildError.cancelled
+            }
+            
+            onLog("[Adhoc] Starting Multi-target signing...")
+            
+            let signingEngine = IDEAdhocSigningEngine()
+            
+            let signingResult = try signingEngine.sign(
+                signingRequest,
+                onLog: onLog
+            )
+            
+            // MARK: Verify Signing Result
+            
+            guard signingResult.extensions.count == plan.extensionTargets.count,
+                  signingResult.application.bundleURL.standardizedFileURL
+                    == applicationURL.standardizedFileURL else {
+                
+                throw IDEMultiTargetBuildError.invalidProduct(
+                    "Ad-hoc signing result does not match the build targets."
+                )
+            }
+            
+            for result in signingResult.extensions {
+                onLog(
+                    "[AdHocSigning] Signed Extension: \(result.bundleIdentifier)"
+                )
+            }
+            
+            onLog(
+                "[AdHocSigning] Signed Main App: \(signingResult.application.bundleIdentifier)"
+            )
+            
+            onLog("[AdHocSigning] All bundle signatures generated.")
+            
+        } else {
+            
+            onLog("[AdHocSigning] Skipped. Unsigned build requested.")
+        }
+
+
+
         onLog("[MultiTarget] Packaging IPA")
         
         let ipaURL = configuration.outputDirectoryURL
@@ -515,6 +739,8 @@ enum IDEMultiTargetBuildEngine {
             onLog: { message in
                 forwardDiagnostic(
                     message,
+                    targetID: "package",
+                    deduplicator: diagnosticDeduplicator,
                     onLog: onLog
                 )
             }
@@ -682,6 +908,7 @@ enum IDEMultiTargetBuildEngine {
         plan: IDEMultiTargetBuildPlan,
         configuration: IDEMultiTargetBuildConfiguration,
         session: ToolchainSession,
+        diagnosticDeduplicator: IDEDiagnosticDeduplicator,
         onLog: @escaping (String) -> Void,
         onStepCompleted: @escaping () -> Void
     ) throws -> URL {
@@ -829,6 +1056,8 @@ enum IDEMultiTargetBuildEngine {
                 log: { message in
                     forwardDiagnostic(
                         message,
+                        targetID: target.id.uuidString,
+                        deduplicator: diagnosticDeduplicator,
                         onLog: onLog
                     )
                 }
@@ -885,6 +1114,8 @@ enum IDEMultiTargetBuildEngine {
             log: { message in
                 forwardDiagnostic(
                     message,
+                    targetID: target.id.uuidString,
+                    deduplicator: diagnosticDeduplicator,
                     onLog: onLog
                 )
             }
@@ -1298,14 +1529,15 @@ enum IDEMultiTargetBuildEngine {
                 fileURL.standardizedFileURL.path
                     .dropFirst(rootPath.count + 1)
             )
+
+            // Preserve generated _CodeSignature directories and
+            // CodeResources files. They are required by the
+            // Ad-hoc signing output and must be included in the IPA.
             
-            let components = relativePath.split(separator: "/")
+            // Provisioning profiles are not modified or packaged
+            // as part of this temporary Ad-hoc archive.
             
-            // Ignore stale signing material.
-            
-            if components.contains("_CodeSignature")
-                || fileURL.lastPathComponent == "embedded.mobileprovision"
-                || fileURL.lastPathComponent == "CodeResources" {
+            if fileURL.lastPathComponent == "embedded.mobileprovision" {
                 
                 if values.isDirectory == true {
                     enumerator.skipDescendants()
@@ -1465,7 +1697,8 @@ enum IDEMultiTargetBuildEngine {
             )
         }
         
-        // Add regular files.
+        // Add regular files, including CodeResources and
+        // all other generated signature metadata.
         
         for fileURL in regularFiles {
             
@@ -1551,6 +1784,7 @@ enum IDEMultiTargetBuildEngine {
             "[MultiTarget] IPA exported: \(ipaURL.lastPathComponent) (\(data.count) bytes)"
         )
     }
+
     
     // MARK: Helpers
     

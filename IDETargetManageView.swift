@@ -49,6 +49,7 @@ struct TargetEditorView: View {
                 generalSection
                 membershipSection
                 infoPlistSection
+                entitlementPlistSection
             }
             .navigationTitle(
                 target.name.isEmpty ? "Edit Target" : target.name
@@ -174,6 +175,34 @@ struct TargetEditorView: View {
             Text("Configuration")
         } footer: {
             Text("Configure the target's Info.plist, including extension point identifiers and extension-specific keys.")
+        }
+    }
+    
+    private var entitlementPlistSection: some View {
+        Section {
+            NavigationLink {
+                EntitlementPlistEditView(
+                    content: Binding(
+                        get: {
+                            target.entitlementsContent ?? ""
+                        },
+                        set: {
+                            target.entitlementsContent = $0
+                        }
+                    )
+                )
+            } label: {
+                Label(
+                    "Edit Entitlements.plist",
+                    systemImage: "checkmark.shield"
+                )
+            }
+        } header: {
+            Text("Entitlements")
+        } footer: {
+            Text(
+                "Optionally configure the entitlements requested by this target. Each target maintains its own independent entitlements."
+            )
         }
     }
 }

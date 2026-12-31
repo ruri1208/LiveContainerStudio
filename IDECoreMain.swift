@@ -390,7 +390,12 @@ public final class IDECore: ObservableObject {
         projectDirectory(for: projectID)
             .appendingPathComponent("Info.plist")
     }
-    
+    private func entitlementsPlistURL(
+        for projectID: UUID
+    ) -> URL {
+        projectDirectory(for: projectID)
+            .appendingPathComponent("Entitlements.plist")
+    }
     // MARK: - Project Import
     
     public func importProject(from sourceURL: URL) throws -> IDEProject {
@@ -1635,7 +1640,27 @@ public final class IDECore: ObservableObject {
         
         saveProjects()
     }
-    
+   public func updateEntitlements(
+        for projectID: UUID,
+        content: String
+    ) {
+        guard let index = projects.firstIndex(
+            where: { $0.id == projectID }
+        ) else {
+            return
+        }
+        
+        projects[index].entitlementsContent = content
+        
+        if let data = content.data(using: .utf8) {
+            try? data.write(
+                to: entitlementsPlistURL(for: projectID),
+                options: .atomic
+            )
+        }
+        
+        saveProjects()
+    }
     // MARK: - File CRUD
     
     @discardableResult

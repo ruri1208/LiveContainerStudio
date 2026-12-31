@@ -350,7 +350,7 @@ public struct IDEProject: Identifiable, Codable, Hashable {
     public var files: [IDEFile]
     public var appIconRelativePath: String?
     public var infoPlistContent: String
-    
+    public var entitlementsContent: String = ""
     public init(
         id: UUID = UUID(),
         name: String,
@@ -358,7 +358,8 @@ public struct IDEProject: Identifiable, Codable, Hashable {
         createdAt: Date = Date(),
         files: [IDEFile] = [],
         appIconRelativePath: String? = nil,
-        infoPlistContent: String? = nil
+        infoPlistContent: String? = nil,
+        entitlementsContent: String = ""
     ) {
         self.id = id
         self.name = name
@@ -387,6 +388,7 @@ public struct IDEProject: Identifiable, Codable, Hashable {
             bundleIdentifier: bundleID,
             executableName: executableName
         )
+        self.entitlementsContent = entitlementsContent
     }
     
     public static func defaultInfoPlist(

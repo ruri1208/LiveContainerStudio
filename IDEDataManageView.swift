@@ -271,7 +271,7 @@ private enum IDEWorkspaceBackupOperations {
         
         let temporaryRoot = fileManager.temporaryDirectory
             .appendingPathComponent(
-                "LiveContainerWorkspaceBackup-\(UUID().uuidString)",
+                "LiveContainerProjectsBackup-\(UUID().uuidString)",
                 isDirectory: true
             )
         
@@ -672,7 +672,7 @@ struct IDEWorkspaceDataManagerView: View {
             isPresented: $showBackupExporter,
             document: exportDocument,
             contentType: .folder,
-            defaultFilename: "LiveContainerWorkspaceBackup"
+            defaultFilename: "LiveContainerProjectsBackup"
         ) { result in
             
             handleBackupExport(result)

@@ -247,18 +247,26 @@ final class AppLauncher: ObservableObject {
             throw AppLauncherError.invalidExecutable(executableURL.path)
         }
         
+        
         if originalInfo.fileType == UInt32(MH_EXECUTE) {
-            //try MachOEngine.patchExecutableForGuest(at: executableURL)
+            // Patch only the original executable.
             try MachOEngine.patchExecutableForGuest(at: bundleURL)
-            if let signingHandler {
-                try signingHandler(bundleURL)
-            } else {
-                try SigningEngine.signApp(at: bundleURL)
-            }
+            
         } else if originalInfo.fileType != UInt32(MH_DYLIB) &&
                     originalInfo.fileType != UInt32(MH_BUNDLE) {
-            throw AppLauncherError.unsupportedFileType(originalInfo.fileType)
+            throw AppLauncherError.unsupportedFileType(
+                originalInfo.fileType
+            )
         }
+        
+        // Always re-sign the complete Guest App Bundle before launch.
+        // This also repairs signatures after cross-device restoration.
+        if let signingHandler {
+            try signingHandler(bundleURL)
+        } else {
+            try SigningEngine.signApp(at: bundleURL)
+        }
+
         
         let didArmSimulator = SimulatorModeController.shared.prepareForNativeGuestLaunch(
             bundleURL: bundleURL

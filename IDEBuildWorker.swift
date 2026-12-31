@@ -14,27 +14,38 @@ enum BuildWorker {
         
         let fm = FileManager.default
         
+        let diagnosticDeduplicator = IDEDiagnosticDeduplicator()
+        
         func log(_ message: String) {
-            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
+            let trimmed = message.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+            
+            guard !trimmed.isEmpty else {
+                return
+            }
             
             let lower = trimmed.lowercased()
             
-            // Hide compiler internal messages.
-            if lower.contains("[frontend] starting compilation") {
-                return
-            }
-            
-            // Hide ordinary warnings.
-            if lower.contains("[warning]") ||
-                lower.contains("warning:") {
-                return
-            }
-            
-            // Hide redundant toolchain information.
-            if lower.contains("starting macro dylib signing") ||
+            // Hide IDE and compiler startup messages only.
+            if lower.contains("[frontend] starting compilation") ||
+                lower.contains("starting macro dylib signing") ||
                 lower.contains("starting background build worker") {
                 return
+            }
+            
+            // Preserve all warnings and errors.
+            // Suppress only diagnostics with identical source locations.
+            if lower.contains("warning:") ||
+                lower.contains("error:") ||
+                lower.contains("fatal error:") {
+                
+                guard diagnosticDeduplicator.shouldEmit(
+                    trimmed,
+                    targetID: input.projectID.uuidString
+                ) else {
+                    return
+                }
             }
             
             continuation.yield(.log(trimmed))
@@ -410,6 +421,7 @@ enum BuildWorker {
             )
         }
         
+        
         // MARK: Package IPA
         
         log("[Build] Packaging IPA")
@@ -419,6 +431,16 @@ enum BuildWorker {
         let ipaURL = outDir.appendingPathComponent(
             "\(execName).ipa"
         )
+        
+        let temporaryAppURL = outDir
+            .appendingPathComponent(
+                "AdhocSigning",
+                isDirectory: true
+            )
+            .appendingPathComponent(
+                "\(execName).app",
+                isDirectory: true
+            )
         
         do {
             let binaryData = try Data(
@@ -436,31 +458,260 @@ enum BuildWorker {
             
             var zip = ZIPArchiveWriter()
             
-            zip.addFile(
-                archivePath: "\(appBundlePrefix)/\(execName)",
-                data: binaryData,
-                unixMode: 0o755
-            )
-            
-            zip.addFile(
-                archivePath: "\(appBundlePrefix)/Info.plist",
-                data: plistData,
-                unixMode: 0o644
-            )
-            
-            if fm.fileExists(atPath: input.iconURL.path) {
+            if input.mode == .archiveIPA {
                 
-                let iconData = try Data(
-                    contentsOf: input.iconURL
+                // MARK: Prepare Temporary App Bundle
+                
+                log("[AdHocSigning] Preparing application bundle.")
+                
+                if fm.fileExists(atPath: temporaryAppURL.path) {
+                    try fm.removeItem(at: temporaryAppURL)
+                }
+                
+                try fm.createDirectory(
+                    at: temporaryAppURL,
+                    withIntermediateDirectories: true
+                )
+                
+                let executableURL = temporaryAppURL
+                    .appendingPathComponent(execName)
+                
+                let infoPlistURL = temporaryAppURL
+                    .appendingPathComponent("Info.plist")
+                
+                try binaryData.write(
+                    to: executableURL,
+                    options: .atomic
+                )
+                
+                try plistData.write(
+                    to: infoPlistURL,
+                    options: .atomic
+                )
+                
+                try fm.setAttributes(
+                    [.posixPermissions: 0o755],
+                    ofItemAtPath: executableURL.path
+                )
+                
+                try fm.setAttributes(
+                    [.posixPermissions: 0o644],
+                    ofItemAtPath: infoPlistURL.path
+                )
+                
+                if fm.fileExists(atPath: input.iconURL.path) {
+                    
+                    let iconData = try Data(
+                        contentsOf: input.iconURL
+                    )
+                    
+                    let iconURL = temporaryAppURL
+                        .appendingPathComponent("AppIcon.png")
+                    
+                    try iconData.write(
+                        to: iconURL,
+                        options: .atomic
+                    )
+                    
+                    try fm.setAttributes(
+                        [.posixPermissions: 0o644],
+                        ofItemAtPath: iconURL.path
+                    )
+                    
+                    log("Included AppIcon.png in \(execName).app")
+                }
+                
+                if Task.isCancelled {
+                    return cancelled(
+                        objectFiles: objectFiles,
+                        binaryURL: linkedBinaryURL
+                    )
+                }
+                
+                // MARK: Ad-Hoc Signing
+                
+                log("[AdHocSigning] Signing application.")
+                
+                try IDEAdhocSigningEngine.signBundle(
+                    at: temporaryAppURL,
+                    entitlementsContent: input.entitlementsContent,
+                    onLog: log
+                )
+                
+                if Task.isCancelled {
+                    return cancelled(
+                        objectFiles: objectFiles,
+                        binaryURL: linkedBinaryURL
+                    )
+                }
+                
+                log("[AdHocSigning] Application signed successfully.")
+                
+                // MARK: Add Signed Bundle to IPA
+                
+                guard let enumerator = fm.enumerator(
+                    at: temporaryAppURL,
+                    includingPropertiesForKeys: [
+                        .isRegularFileKey,
+                        .isSymbolicLinkKey
+                    ],
+                    options: []
+                ) else {
+                    throw NSError(
+                        domain: "IDEAdhocSigning",
+                        code: 1,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "Unable to enumerate signed application bundle."
+                        ]
+                    )
+                }
+                
+                var addedFileCount = 0
+                
+                while let fileURL = enumerator.nextObject() as? URL {
+                    
+                    if Task.isCancelled {
+                        return cancelled(
+                            objectFiles: objectFiles,
+                            binaryURL: linkedBinaryURL
+                        )
+                    }
+                    
+                    let values = try fileURL.resourceValues(
+                        forKeys: [
+                            .isRegularFileKey,
+                            .isSymbolicLinkKey
+                        ]
+                    )
+                    
+                    if values.isSymbolicLink == true {
+                        throw NSError(
+                            domain: "IDEAdhocSigning",
+                            code: 2,
+                            userInfo: [
+                                NSLocalizedDescriptionKey:
+                                    "Symbolic links are not supported in the signed application bundle."
+                            ]
+                        )
+                    }
+                    
+                    guard values.isRegularFile == true else {
+                        continue
+                    }
+                    
+                    let standardizedRootURL = temporaryAppURL.standardizedFileURL
+                    let standardizedFileURL = fileURL.standardizedFileURL
+                    
+                    let rootPath = standardizedRootURL.resolvingSymlinksInPath().path
+                    let filePath = standardizedFileURL.resolvingSymlinksInPath().path
+                    
+                    let rootPrefix = rootPath.hasSuffix("/")
+                    ? rootPath
+                    : rootPath + "/"
+                    
+                    guard filePath.hasPrefix(rootPrefix) else {
+                        throw NSError(
+                            domain: "IDEBuild.Archive",
+                            code: 1001,
+                            userInfo: [
+                                NSLocalizedDescriptionKey:
+                                    "Archive file is outside the application bundle: \(filePath)"
+                            ]
+                        )
+                    }
+                    
+                    let relativePath = String(
+                        filePath.dropFirst(rootPrefix.count)
+                    )
+                    
+                    guard !relativePath.isEmpty,
+                          !relativePath.hasPrefix("/"),
+                          !relativePath.split(separator: "/").contains("..") else {
+                        throw NSError(
+                            domain: "IDEBuild.Archive",
+                            code: 1002,
+                            userInfo: [
+                                NSLocalizedDescriptionKey:
+                                    "Invalid relative archive path: \(relativePath)"
+                            ]
+                        )
+                    }
+                   
+                    guard !relativePath.isEmpty,
+                          !relativePath.hasPrefix("/"),
+                          !relativePath.split(separator: "/").contains("..") else {
+                        throw NSError(
+                            domain: "IDEAdhocSigning",
+                            code: 3,
+                            userInfo: [
+                                NSLocalizedDescriptionKey:
+                                    "Invalid application bundle resource path."
+                            ]
+                        )
+                    }
+                    
+                    let fileData = try Data(
+                        contentsOf: fileURL
+                    )
+                    
+                    let isExecutable = relativePath == execName
+                    
+                    zip.addFile(
+                        archivePath:
+                            "\(appBundlePrefix)/\(relativePath)",
+                        data: fileData,
+                        unixMode: isExecutable ? 0o755 : 0o644
+                    )
+                    
+                    addedFileCount += 1
+                }
+                
+                guard addedFileCount >= 3 else {
+                    throw NSError(
+                        domain: "IDEAdhocSigning",
+                        code: 4,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "Signed application bundle is incomplete."
+                        ]
+                    )
+                }
+                
+                log(
+                    "[AdHocSigning] Added \(addedFileCount) files from signed application bundle."
+                )
+                
+            } else {
+                
+                // MARK: Original Unsigned Build Packaging
+                
+                zip.addFile(
+                    archivePath: "\(appBundlePrefix)/\(execName)",
+                    data: binaryData,
+                    unixMode: 0o755
                 )
                 
                 zip.addFile(
-                    archivePath: "\(appBundlePrefix)/AppIcon.png",
-                    data: iconData,
+                    archivePath: "\(appBundlePrefix)/Info.plist",
+                    data: plistData,
                     unixMode: 0o644
                 )
                 
-                log("Included AppIcon.png in \(execName).app")
+                if fm.fileExists(atPath: input.iconURL.path) {
+                    
+                    let iconData = try Data(
+                        contentsOf: input.iconURL
+                    )
+                    
+                    zip.addFile(
+                        archivePath: "\(appBundlePrefix)/AppIcon.png",
+                        data: iconData,
+                        unixMode: 0o644
+                    )
+                    
+                    log("Included AppIcon.png in \(execName).app")
+                }
             }
             
             if Task.isCancelled {
@@ -469,6 +720,8 @@ enum BuildWorker {
                     binaryURL: linkedBinaryURL
                 )
             }
+            
+            // MARK: Write IPA
             
             let ipaData = zip.finalize()
             
@@ -480,6 +733,12 @@ enum BuildWorker {
                 to: ipaURL,
                 options: .atomic
             )
+            
+            // MARK: Cleanup Temporary Bundle
+            
+            if fm.fileExists(atPath: temporaryAppURL.path) {
+                try fm.removeItem(at: temporaryAppURL)
+            }
             
             progress(1.0)
             
@@ -497,7 +756,9 @@ enum BuildWorker {
                 objectFiles: objectFiles,
                 binaryURL: linkedBinaryURL,
                 ipaURL: ipaURL,
-                summary: input.mode == .build ? "Ready to install and launch" : "IPA archived"
+                summary: input.mode == .build
+                ? "Ready to install and launch"
+                : "IPA archived"
             )
             
         } catch {
@@ -509,11 +770,9 @@ enum BuildWorker {
                 binaryURL: linkedBinaryURL
             )
         }
+
     }
-    
-    
-    
-    
+
     // MARK: SDK Version
     
     static func detectSDKVersion(
